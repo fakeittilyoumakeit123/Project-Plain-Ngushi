@@ -32,3 +32,24 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(monitor.check(s, 2, 5), "complete")
         monitor.consume(s, {"type": "turn.failed"})
         self.assertEqual(monitor.check(s, 2, 5), "alert")
+
+    def test_safe_alert(self):
+        s = dict(errors=0)
+        monitor.consume(s, {"type": "item.completed", "item": {
+            "type": "command_execution", "status": "failed", "command": "private"}})
+        self.assertEqual(s, {"errors": 1, "failure_counts": {"command_execution": 1}})
+
+    def test_stream(self):
+        import json
+        from pathlib import Path
+        import subprocess
+        import sys
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "snapshot.json"
+            cmd = [sys.executable, str(Path(monitor.__file__)), str(path)]
+            result = subprocess.run(cmd, input=b'bad\n{"type":"turn.started"}\n')
+            self.assertEqual(result.returncode, 1)
+            state = json.loads(path.read_text())
+            self.assertEqual(state["failure_counts"], {"invalid_event": 1, "incomplete_stream": 1})
+            self.assertEqual(subprocess.run(cmd + ["--check"], capture_output=True).returncode, 1)

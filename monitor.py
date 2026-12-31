@@ -6,10 +6,18 @@ import time
 from pathlib import Path
 
 
+def fault(state, reason):
+    state["errors"] += 1
+    counts = state.setdefault("failure_counts", {})
+    counts[reason] = counts.get(reason, 0) + 1
+
+
 def consume(state, event):
     item = event.get("item", {})
     if event.get("type") in ("turn.failed", "error") or item.get("status") == "failed":
-        state["errors"] += 1
+        kind = item.get("type") if item.get("status") == "failed" else event.get("type")
+        fault(state, kind if kind in ("turn.failed", "error", "command_execution",
+                                      "collab_tool_call", "tool_call") else "other")
     if event.get("type") == "turn.completed":
         state["finished"] = True
     if event.get("type") != "item.completed":
@@ -48,15 +56,15 @@ def main():
         with tmp.open("x", encoding="utf-8") as f:
             json.dump(state, f)
         tmp.replace(path)
-    for line in sys.stdin:
+    for line in sys.stdin.buffer:
         try:
             consume(state, json.loads(line))
         except (ValueError, AttributeError, TypeError):
-            state["errors"] += 1
+            fault(state, "invalid_event")
         state["last_event"] = time.time()
         save()
     if not state["finished"]:
-        state["errors"] += 1
+        fault(state, "incomplete_stream")
         save()
     return int(check(state, time.time(), args.stale) != "complete")
 
